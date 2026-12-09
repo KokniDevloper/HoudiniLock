@@ -79,6 +79,10 @@ class VaultCrypto:
         self.key_path = Path(key_path)
         self._aesgcm: AESGCM | None = None
 
+    @property
+    def is_unlocked(self) -> bool:
+        return self._aesgcm is not None
+
     def load_or_create_key(self) -> bytes:
         """Load and unwrap the vault key, or generate and wrap a new one."""
         self.key_path.parent.mkdir(parents=True, exist_ok=True)
