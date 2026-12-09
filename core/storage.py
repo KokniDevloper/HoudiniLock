@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 import sqlite3
 from typing import Any
@@ -23,19 +24,19 @@ class VaultStorage:
 
     def initialize(self) -> None:
         """Create the SQLite database file and entries table if missing."""
-        with self._connect() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS entries (
-                    id TEXT PRIMARY KEY,
-                    website TEXT NOT NULL,
-                    username TEXT NOT NULL,
-                    encrypted_password BLOB NOT NULL,
-                    updated_at TEXT NOT NULL
+        with closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS entries (
+                        id TEXT PRIMARY KEY,
+                        website TEXT NOT NULL,
+                        username TEXT NOT NULL,
+                        encrypted_password BLOB NOT NULL,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
                 )
-                """
-            )
-            conn.commit()
 
     def insert_entry(
         self,
@@ -47,19 +48,19 @@ class VaultStorage:
     ) -> None:
         """Insert a new already-encrypted entry into SQLite."""
         blob = bytes(encrypted_password)
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO entries (id, website, username, encrypted_password, updated_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (entry_id, website, username, sqlite3.Binary(blob), updated_at),
-            )
-            conn.commit()
+        with closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO entries (id, website, username, encrypted_password, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (entry_id, website, username, sqlite3.Binary(blob), updated_at),
+                )
 
     def list_entries(self) -> list[dict[str, Any]]:
         """Return all stored entries with encrypted_password as raw bytes."""
-        with self._connect() as conn:
+        with closing(self._connect()) as conn:
             rows = conn.execute(
                 """
                 SELECT id, website, username, encrypted_password, updated_at
@@ -89,17 +90,17 @@ class VaultStorage:
     ) -> bool:
         """Update an existing entry by ID. Returns True if a row was updated."""
         blob = bytes(encrypted_password)
-        with self._connect() as conn:
-            cursor = conn.execute(
-                """
-                UPDATE entries
-                SET website = ?, username = ?, encrypted_password = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (website, username, sqlite3.Binary(blob), updated_at, entry_id),
-            )
-            conn.commit()
-            return cursor.rowcount > 0
+        with closing(self._connect()) as conn:
+            with conn:
+                cursor = conn.execute(
+                    """
+                    UPDATE entries
+                    SET website = ?, username = ?, encrypted_password = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (website, username, sqlite3.Binary(blob), updated_at, entry_id),
+                )
+                return cursor.rowcount > 0
 
     def delete_entries(self, entry_ids: list[str]) -> int:
         """Delete entries matching the given IDs. Returns deleted row count."""
@@ -108,10 +109,10 @@ class VaultStorage:
             return 0
 
         placeholders = ", ".join("?" for _ in cleaned_ids)
-        with self._connect() as conn:
-            cursor = conn.execute(
-                f"DELETE FROM entries WHERE id IN ({placeholders})",
-                cleaned_ids,
-            )
-            conn.commit()
-            return cursor.rowcount
+        with closing(self._connect()) as conn:
+            with conn:
+                cursor = conn.execute(
+                    f"DELETE FROM entries WHERE id IN ({placeholders})",
+                    cleaned_ids,
+                )
+                return cursor.rowcount
