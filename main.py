@@ -15,7 +15,46 @@ def main() -> None:
     vault = VaultManager()
     try:
         vault.unlock()
-        launch_app(auth_status=message, vault=vault)
+        saved_entries = []
+        for entry in vault.list_entries():
+            saved_entries.append(
+                {
+                    "id": entry["id"],
+                    "website": entry["website"],
+                    "username": entry["username"],
+                    "password": vault.get_decrypted_password(entry),
+                    "updated": entry["updated"],
+                }
+            )
+
+        def save_entry(record: dict[str, str]) -> None:
+            vault.add_entry(
+                website=record["website"],
+                username=record["username"],
+                password=record["password"],
+                entry_id=record["id"],
+                updated_at=record["updated"],
+            )
+
+        def delete_entries(records: list[dict[str, str]]) -> None:
+            vault.delete_entries(records)
+
+        def copy_password(record: dict[str, str]) -> str:
+            entry = next(
+                (item for item in vault.list_entries() if item["id"] == record["id"]),
+                None,
+            )
+            if entry is None:
+                return ""
+            return vault.get_decrypted_password(entry)
+
+        launch_app(
+            auth_status=message,
+            saved_entries=saved_entries,
+            on_save=save_entry,
+            on_delete=delete_entries,
+            on_copy=copy_password,
+        )
     except VaultError as exc:
         print(f"Vault error: {exc}")
     finally:
