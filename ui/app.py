@@ -1,10 +1,11 @@
+from __future__ import annotations
+
 from collections.abc import Callable, Iterable
-from datetime import date
-import secrets
-import string
 import tkinter as tk
 from tkinter import ttk
+from datetime import date
 
+from core.generator import GeneratorConfig, generate_password, has_selected_character_set
 from ui.widgets import (
     MONO_FONT,
     UI_FONT,
@@ -57,19 +58,30 @@ PALETTE = {
 }
 
 VaultRecord = dict[str, str]
-OnSaveCallback = Callable[[VaultRecord], None]
+OnGenerateCallback = Callable[[GeneratorConfig], str]
+OnSaveCallback = Callable[[VaultRecord], VaultRecord | None]
 OnDeleteCallback = Callable[[list[VaultRecord]], None]
 OnCopyCallback = Callable[[VaultRecord], str]
 
 
 def _normalize_record(raw: dict) -> dict:
     return {
-        "id": str(raw.get("id", secrets.token_hex(6))),
+        "id": str(raw.get("id", "")).strip(),
         "website": str(raw.get("website", "")).strip(),
         "username": str(raw.get("username", "")).strip(),
         "password": str(raw.get("password", "")),
-        "updated": str(raw.get("updated", date.today().isoformat())),
+        "updated": str(raw.get("updated", "")).strip(),
         "selected": tk.BooleanVar(value=False),
+    }
+
+
+def _to_record_dict(row: dict) -> VaultRecord:
+    return {
+        "id": str(row.get("id", "")),
+        "website": str(row.get("website", "")),
+        "username": str(row.get("username", "")),
+        "password": str(row.get("password", "")),
+        "updated": str(row.get("updated", "")),
     }
 
 
@@ -78,12 +90,14 @@ class HoudiniLockApp(tk.Tk):
         self,
         auth_status: str = "Authenticated with Windows Hello.",
         saved_entries: Iterable[dict] | None = None,
+        on_generate: OnGenerateCallback | None = None,
         on_save: OnSaveCallback | None = None,
         on_delete: OnDeleteCallback | None = None,
         on_copy: OnCopyCallback | None = None,
     ) -> None:
         super().__init__()
         self.auth_status = auth_status
+        self.on_generate = on_generate
         self.on_save = on_save
         self.on_delete = on_delete
         self.on_copy = on_copy
@@ -96,8 +110,8 @@ class HoudiniLockApp(tk.Tk):
         ]
 
         self.title("HoudiniLock — Password Generator & Vault")
-        self.geometry("1160x820")
         self.minsize(960, 660)
+        self.state("zoomed")
 
         self._build_layout()
         self._apply_theme()
@@ -107,6 +121,9 @@ class HoudiniLockApp(tk.Tk):
 
     def _c(self, key: str) -> str:
         return PALETTE[self.mode][key]
+
+    def _set_status(self, message: str) -> None:
+        self.status_label.configure(text=message)
 
     def _build_layout(self) -> None:
         self.grid_columnconfigure(0, weight=1)
@@ -655,21 +672,33 @@ class HoudiniLockApp(tk.Tk):
     def _on_length_change(self, value: int) -> None:
         self.length_readout.configure(text=f"{value} characters")
 
-    def _generate_password(self) -> None:
-        length = self.length_slider.get()
-        pool = ""
-        if self.var_upper.get():
-            pool += string.ascii_uppercase
-        if self.var_lower.get():
-            pool += string.ascii_lowercase
-        if self.var_numbers.get():
-            pool += string.digits
-        if self.var_symbols.get():
-            pool += "!@#$%^&*()-_=+"
-        if not pool:
-            pool = string.ascii_lowercase
+    def _current_generator_config(self) -> GeneratorConfig:
+        return GeneratorConfig(
+            length=int(self.length_slider.get()),
+            use_uppercase=bool(self.var_upper.get()),
+            use_lowercase=bool(self.var_lower.get()),
+            use_digits=bool(self.var_numbers.get()),
+            use_symbols=bool(self.var_symbols.get()),
+        )
 
-        self.pw_var.set("".join(secrets.choice(pool) for _ in range(length)))
+    def _generate_password(self) -> None:
+        config = self._current_generator_config()
+        if not has_selected_character_set(config):
+            self._set_status("Select at least one character option to generate a password.")
+            return
+
+        try:
+            password = (
+                self.on_generate(config)
+                if callable(self.on_generate)
+                else generate_password(config)
+            )
+        except ValueError as exc:
+            self._set_status(str(exc))
+            return
+
+        self.pw_var.set(password)
+        self._update_status_count()
         self.pw_entry.focus_set()
 
     def _copy_text(self, value: str, button: RoundedButton) -> None:
@@ -680,16 +709,10 @@ class HoudiniLockApp(tk.Tk):
         button.flash_text("Copied")
 
     def _copy_entry_password(self, row: dict, button: RoundedButton) -> None:
-        secret = row["password"]
+        record = _to_record_dict(row)
+        secret = record["password"]
         if callable(self.on_copy):
-            payload = {
-                "id": row["id"],
-                "website": row["website"],
-                "username": row["username"],
-                "password": row["password"],
-                "updated": row["updated"],
-            }
-            resolved = self.on_copy(payload)
+            resolved = self.on_copy(record)
             if isinstance(resolved, str) and resolved:
                 secret = resolved
         self._copy_text(secret, button)
@@ -699,20 +722,20 @@ class HoudiniLockApp(tk.Tk):
         username = self.user_entry.get().strip()
         secret = self.pw_var.get().strip()
         if not website or not username or not secret:
+            self._set_status("Enter website, username, and password before saving.")
             return
 
-        record = {
-            "id": secrets.token_hex(6),
+        draft: VaultRecord = {
+            "id": "",
             "website": website,
             "username": username,
             "password": secret,
             "updated": date.today().isoformat(),
         }
-        self.entries.insert(0, {**record, "selected": tk.BooleanVar(value=False)})
+        persisted = self.on_save(draft) if callable(self.on_save) else None
+        final_record = persisted if isinstance(persisted, dict) else draft
 
-        if callable(self.on_save):
-            self.on_save(record)
-
+        self.entries.insert(0, _normalize_record(final_record))
         self.acc_entry.clear_text()
         self.user_entry.clear_text()
         self._render_vault_rows()
@@ -720,15 +743,7 @@ class HoudiniLockApp(tk.Tk):
 
     def _delete_selected(self) -> None:
         removed_records = [
-            {
-                "id": row["id"],
-                "website": row["website"],
-                "username": row["username"],
-                "password": row["password"],
-                "updated": row["updated"],
-            }
-            for row in self.entries
-            if row["selected"].get()
+            _to_record_dict(row) for row in self.entries if row["selected"].get()
         ]
         if not removed_records:
             return
@@ -815,12 +830,13 @@ class HoudiniLockApp(tk.Tk):
     def _update_status_count(self) -> None:
         total = len(self.entries)
         noun = "entry" if total == 1 else "entries"
-        self.status_label.configure(text=f"Vault Unlocked • {total} {noun} saved")
+        self._set_status(f"Vault Unlocked • {total} {noun} saved")
 
 
 def launch_app(
     auth_status: str = "Authenticated with Windows Hello.",
     saved_entries: Iterable[dict] | None = None,
+    on_generate: OnGenerateCallback | None = None,
     on_save: OnSaveCallback | None = None,
     on_delete: OnDeleteCallback | None = None,
     on_copy: OnCopyCallback | None = None,
@@ -828,6 +844,7 @@ def launch_app(
     app = HoudiniLockApp(
         auth_status=auth_status,
         saved_entries=saved_entries,
+        on_generate=on_generate,
         on_save=on_save,
         on_delete=on_delete,
         on_copy=on_copy,
