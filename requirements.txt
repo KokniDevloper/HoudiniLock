@@ -1,0 +1,4 @@
+cryptography==51.0.1
+winrt-Windows.Security.Credentials==4!10.0.28000.2957
+winrt-Windows.Security.Cryptography==4!10.0.28000.2957
+pyinstaller==6.22.3
