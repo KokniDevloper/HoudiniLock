@@ -180,6 +180,6 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
-# HoudiniLock local vault data
-core/*.db
-core/*.key.bin
+# HoudiniLock vault data
+*.db
+*.key.bin
