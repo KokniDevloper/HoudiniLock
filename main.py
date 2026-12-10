@@ -27,25 +27,32 @@ def main() -> None:
                 }
             )
 
-        def save_entry(record: dict[str, str]) -> None:
-            vault.add_entry(
+        def save_entry(record: dict[str, str]) -> dict[str, str]:
+            saved = vault.add_entry(
                 website=record["website"],
                 username=record["username"],
                 password=record["password"],
                 entry_id=record["id"],
                 updated_at=record["updated"],
             )
+            return {
+                "id": saved["id"],
+                "website": saved["website"],
+                "username": saved["username"],
+                "password": record["password"],
+                "updated": saved["updated"],
+            }
 
         def delete_entries(records: list[dict[str, str]]) -> None:
             vault.delete_entries(records)
 
-        def copy_password(record: dict[str, str]) -> str:
+        def copy_entry(record: dict[str, str]) -> str:
             entry = next(
                 (item for item in vault.list_entries() if item["id"] == record["id"]),
                 None,
             )
             if entry is None:
-                return ""
+                raise LookupError(f"Vault entry '{record['id']}' no longer exists.")
             return vault.get_decrypted_password(entry)
 
         launch_app(
@@ -53,7 +60,7 @@ def main() -> None:
             saved_entries=saved_entries,
             on_save=save_entry,
             on_delete=delete_entries,
-            on_copy=copy_password,
+            on_copy=copy_entry,
         )
     except VaultError as exc:
         print(f"Vault error: {exc}")

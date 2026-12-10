@@ -59,7 +59,7 @@ PALETTE = {
 
 VaultRecord = dict[str, str]
 OnGenerateCallback = Callable[[GeneratorConfig], str]
-OnSaveCallback = Callable[[VaultRecord], VaultRecord | None]
+OnSaveCallback = Callable[[VaultRecord], VaultRecord]
 OnDeleteCallback = Callable[[list[VaultRecord]], None]
 OnCopyCallback = Callable[[VaultRecord], str]
 
@@ -96,11 +96,14 @@ class HoudiniLockApp(tk.Tk):
         on_copy: OnCopyCallback | None = None,
     ) -> None:
         super().__init__()
+        self._clipboard_clear_after_id: str | None = None
+        self._last_copied_secret: str | None = None
         self.auth_status = auth_status
         self.on_generate = on_generate
         self.on_save = on_save
         self.on_delete = on_delete
         self.on_copy = on_copy
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.mode = "dark"
         self.style = ttk.Style(self)
         self.style.theme_use("clam")
@@ -124,6 +127,13 @@ class HoudiniLockApp(tk.Tk):
 
     def _set_status(self, message: str) -> None:
         self.status_label.configure(text=message)
+
+    def _on_close(self) -> None:
+        if self._clipboard_clear_after_id is not None:
+            self.after_cancel(self._clipboard_clear_after_id)
+            self._clipboard_clear_after_id = None
+        self._last_copied_secret = None
+        self.destroy()
 
     def _build_layout(self) -> None:
         self.grid_columnconfigure(0, weight=1)
@@ -180,7 +190,7 @@ class HoudiniLockApp(tk.Tk):
 
         self.page_content.bind(
             "<Configure>",
-            lambda e: self.page_canvas.configure(scrollregion=self.page_canvas.bbox("all")),
+            lambda *_: self.page_canvas.configure(scrollregion=self.page_canvas.bbox("all")),
         )
         self.page_window = self.page_canvas.create_window(
             (0, 0), window=self.page_content, anchor="nw"
@@ -421,7 +431,7 @@ class HoudiniLockApp(tk.Tk):
             row=0, column=0, padx=(0, 6), sticky="w"
         )
         self.search_var = tk.StringVar()
-        self.search_var.trace_add("write", lambda *_: self._render_vault_rows())
+        self.search_var.trace_add("write", lambda *_: self._on_search_change())
         self.search_entry = RoundedEntry(
             search_group,
             textvariable=self.search_var,
@@ -703,18 +713,60 @@ class HoudiniLockApp(tk.Tk):
 
     def _copy_text(self, value: str, button: RoundedButton) -> None:
         if not value:
+            self._set_status("There is no password to copy.")
             return
-        self.clipboard_clear()
-        self.clipboard_append(value)
+
+        try:
+            self.clipboard_clear()
+            self.clipboard_append(value)
+        except tk.TclError as exc:
+            self._set_status(f"Could not copy password: {exc}")
+            return
+
+        if self._clipboard_clear_after_id is not None:
+            self.after_cancel(self._clipboard_clear_after_id)
+        self._last_copied_secret = value
+        self._clipboard_clear_after_id = self.after(
+            20000, self._clear_clipboard_if_unchanged, value
+        )
         button.flash_text("Copied")
+        self._set_status("Password copied. Clipboard will clear in 20 seconds.")
+
+    def _clear_clipboard_if_unchanged(self, copied_secret: str) -> None:
+        self._clipboard_clear_after_id = None
+        if self._last_copied_secret != copied_secret:
+            return
+        self._last_copied_secret = None
+
+        try:
+            clipboard_contents = self.clipboard_get()
+        except tk.TclError as exc:
+            self._set_status(f"Could not verify clipboard contents: {exc}")
+            return
+
+        if clipboard_contents != copied_secret:
+            return
+
+        try:
+            self.clipboard_clear()
+        except tk.TclError as exc:
+            self._set_status(f"Could not clear the clipboard: {exc}")
+            return
+        self._set_status("Clipboard cleared after 20 seconds.")
 
     def _copy_entry_password(self, row: dict, button: RoundedButton) -> None:
         record = _to_record_dict(row)
         secret = record["password"]
         if callable(self.on_copy):
-            resolved = self.on_copy(record)
-            if isinstance(resolved, str) and resolved:
-                secret = resolved
+            try:
+                resolved = self.on_copy(record)
+            except Exception as exc:
+                self._set_status(f"Could not retrieve password: {exc}")
+                return
+            if not isinstance(resolved, str) or not resolved:
+                self._set_status("Could not retrieve password: no password was returned.")
+                return
+            secret = resolved
         self._copy_text(secret, button)
 
     def _save_password(self) -> None:
@@ -732,25 +784,57 @@ class HoudiniLockApp(tk.Tk):
             "password": secret,
             "updated": date.today().isoformat(),
         }
-        persisted = self.on_save(draft) if callable(self.on_save) else None
-        final_record = persisted if isinstance(persisted, dict) else draft
+        if not callable(self.on_save):
+            self._set_status("Password saving is unavailable.")
+            return
 
-        self.entries.insert(0, _normalize_record(final_record))
+        try:
+            persisted = self.on_save(draft)
+        except Exception as exc:
+            self._set_status(f"Could not save password: {exc}")
+            return
+
+        if not isinstance(persisted, dict) or not str(persisted.get("id", "")).strip():
+            self._set_status("Could not save password: storage returned no entry ID.")
+            return
+
+        self.entries.insert(0, _normalize_record(persisted))
         self.acc_entry.clear_text()
         self.user_entry.clear_text()
         self._render_vault_rows()
         self.btn_save.flash_text("Saved")
 
     def _delete_selected(self) -> None:
-        removed_records = [
-            _to_record_dict(row) for row in self.entries if row["selected"].get()
-        ]
-        if not removed_records:
+        selected_rows = [row for row in self.entries if row["selected"].get()]
+        if not selected_rows:
             return
 
-        self.entries = [row for row in self.entries if not row["selected"].get()]
-        if callable(self.on_delete):
+        if not callable(self.on_delete):
+            self._set_status("Password deletion is unavailable.")
+            return
+
+        removed_records = [_to_record_dict(row) for row in selected_rows]
+        try:
             self.on_delete(removed_records)
+        except Exception as exc:
+            self._set_status(f"Could not delete passwords: {exc}")
+            return
+
+        removed_row_ids = {id(row) for row in selected_rows}
+        self.entries = [row for row in self.entries if id(row) not in removed_row_ids]
+        self._render_vault_rows()
+        noun = "password" if len(removed_records) == 1 else "passwords"
+        self._set_status(f"Deleted {len(removed_records)} {noun}.")
+
+    def _on_search_change(self) -> None:
+        query = self.search_var.get().strip().lower()
+        if query:
+            for row in self.entries:
+                if (
+                    query not in row["website"].lower()
+                    and query not in row["username"].lower()
+                ):
+                    row["selected"].set(False)
         self._render_vault_rows()
 
     def _render_vault_rows(self) -> None:
