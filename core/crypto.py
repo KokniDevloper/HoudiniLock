@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 from ctypes import wintypes
+import os
 from pathlib import Path
 import secrets
 
@@ -9,7 +10,10 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
-DEFAULT_KEY_PATH = Path("core/vault.key.bin")
+DEFAULT_DATA_DIR = Path(
+    os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+) / "HoudiniLock"
+DEFAULT_KEY_PATH = DEFAULT_DATA_DIR / "vault.key.bin"
 NONCE_SIZE = 12  # Recommended 96-bit nonce length for AES-GCM
 KEY_SIZE = 32    # 256-bit key for AES-256-GCM
 

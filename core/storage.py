@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from contextlib import closing
+import os
 from pathlib import Path
 import sqlite3
 from typing import Any
 
 
-DEFAULT_DB_PATH = Path("core/vault.db")
+DEFAULT_DATA_DIR = Path(
+    os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+) / "HoudiniLock"
+DEFAULT_DB_PATH = DEFAULT_DATA_DIR / "vault.db"
 
 
 class VaultStorage:
