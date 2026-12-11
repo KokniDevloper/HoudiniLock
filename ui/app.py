@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable
 import tkinter as tk
 from tkinter import ttk
 from datetime import date
+import webbrowser
 
 from core.generator import GeneratorConfig, generate_password, has_selected_character_set
 from ui.widgets import (
@@ -13,8 +14,10 @@ from ui.widgets import (
     RoundedButton,
     RoundedCard,
     RoundedEntry,
+    draw_rounded_box,
 )
 
+GITHUB_REPO_URL = "https://github.com/KokniDevloper/HoudiniLock"
 
 PALETTE = {
     "dark": {
@@ -170,7 +173,75 @@ class HoudiniLockApp(tk.Tk):
             width=92,
             height=32,
         )
-        self.theme_btn.grid(row=0, column=2, sticky="e")
+        self.theme_btn.grid(row=0, column=3, padx=(8, 0), sticky="e")
+
+        self.github_button = tk.Canvas(
+            header,
+            width=92,
+            height=32,
+            highlightthickness=0,
+            bd=0,
+            bg=self._c("header"),
+            cursor="hand2",
+        )
+        self.github_button.grid(row=0, column=2, sticky="e")
+        self.github_button.bind("<Enter>", lambda *_: self._draw_github_button(True))
+        self.github_button.bind("<Leave>", lambda *_: self._draw_github_button(False))
+        self.github_button.bind(
+            "<Button-1>", lambda *_: self._open_github_repository()
+        )
+        self._draw_github_button()
+
+    def _draw_github_button(self, hovered: bool = False) -> None:
+        canvas = self.github_button
+        canvas.delete("all")
+        fill = self._c("card") if hovered else self._c("elevated")
+        draw_rounded_box(
+            canvas,
+            1,
+            1,
+            91,
+            31,
+            r=7,
+            fill=fill,
+            outline=self._c("focus") if hovered else self._c("border"),
+            width=1,
+        )
+        icon_color = self._c("text")
+        canvas.create_polygon(
+            10, 11, 12, 6, 15, 8, 18, 8, 21, 6, 23, 11,
+            25, 13, 24, 17, 22, 19, 22, 21, 24, 23, 24, 25,
+            20, 25, 20, 22, 16, 22, 16, 25, 12, 25, 12, 23,
+            14, 21, 14, 19, 11, 17, 10, 14,
+            fill=icon_color,
+            outline=icon_color,
+        )
+        canvas.create_oval(14, 12, 15, 13, fill=fill, outline=fill)
+        canvas.create_oval(19, 12, 20, 13, fill=fill, outline=fill)
+        canvas.create_text(
+            57,
+            16,
+            text="GitHub",
+            fill=self._c("text"),
+            font=(UI_FONT, 9, "bold"),
+        )
+
+    def _open_github_repository(self) -> None:
+        url = GITHUB_REPO_URL.strip()
+        if not url or url == "PASTE_GITHUB_REPO_URL_HERE":
+            self._set_status("Add the GitHub repository URL in ui/app.py first.")
+            return
+
+        try:
+            opened = webbrowser.open_new_tab(url)
+        except (OSError, webbrowser.Error) as exc:
+            self._set_status(f"Could not open the GitHub repository: {exc}")
+            return
+
+        if opened:
+            self._set_status("Opened the GitHub repository in your browser.")
+        else:
+            self._set_status("Could not open the GitHub repository in your browser.")
 
     def _build_scrollable_page(self) -> None:
         shell = ttk.Frame(self, style="App.TFrame")
@@ -518,6 +589,8 @@ class HoudiniLockApp(tk.Tk):
             fg=c["text"],
             outline=c["border"],
         )
+        self.github_button.configure(bg=c["header"])
+        self._draw_github_button()
         for btn in (self.btn_toggle_mask, self.btn_copy_pw):
             btn.configure_palette(
                 bg_parent=c["card"],
