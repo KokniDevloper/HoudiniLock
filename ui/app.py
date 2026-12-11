@@ -957,7 +957,7 @@ class HoudiniLockApp(tk.Tk):
             )
             ttk.Label(
                 self.rows_frame,
-                text="•" * min(len(row["password"]), 14),
+                text="••••••••",
                 style="RowMono.TLabel",
             ).grid(row=idx, column=3, padx=12, pady=8, sticky="w")
             ttk.Label(self.rows_frame, text=row["updated"], style="RowMono.TLabel").grid(
