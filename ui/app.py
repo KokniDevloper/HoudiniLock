@@ -4,6 +4,8 @@ from collections.abc import Callable, Iterable
 import tkinter as tk
 from tkinter import ttk
 from datetime import date
+from pathlib import Path
+import sys
 import webbrowser
 
 from core.generator import GeneratorConfig, generate_password, has_selected_character_set
@@ -99,6 +101,16 @@ class HoudiniLockApp(tk.Tk):
         on_copy: OnCopyCallback | None = None,
     ) -> None:
         super().__init__()
+        resource_root = Path(
+            getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent)
+        )
+        try:
+            self.iconbitmap(
+                default=str(resource_root / "assets" / "houdinilock.ico")
+            )
+        except (OSError, tk.TclError):
+            pass
+
         self._clipboard_clear_after_id: str | None = None
         self._last_copied_secret: str | None = None
         self.auth_status = auth_status
